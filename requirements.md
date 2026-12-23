@@ -2,7 +2,7 @@
 
 - Türkçe, responsive "112 Telsiz & KKM Uygulaması - Hitit Üniversitesi" eğitim simülasyonu; açık bej-gri/taupe paleti (#f3f1ed, #f4f2ee, #8c7b6b, #766657, #3b3734) ve Hitit lacivert/turuncu vurguları.
 - Logo hiçbir zaman kırpılmayacak veya oranı bozulmayacak: object-fit:contain, doğal genişlik, 56px yükseklik. Yerel logo başarısızsa SVG yedek; logo seçimi localStorage'da kalıcı.
-- 5 kişilik ekip/rol düzenleme, Başlat/Duraklat/Devam Et/Sıfırla ve MM:SS kronometre, hazır/yeni vakalar, bağlantıyı panoya kopyalama.
+- 5 kişilik ekip/rol düzenleme: adlar modal içinde taslakta düzenlenir; yalnız Kaydet ile yerel ve ortak Realtime durumuna uygulanır, iptal/kapatma kaydedilmemiş değişiklikleri atar. Başlat/Duraklat/Devam Et/Sıfırla ve MM:SS kronometre, hazır/yeni vakalar, bağlantıyı panoya kopyalama.
 - Saha paneli Web Audio telsiz bip/sessiz kontrolü, animasyon dalgaları, tek dokunuşla başlat/durdur PTT, manuel anons ve hızlı GKS/EKG/nitrat eklemesi.
 - NLP paneli son anons/gönderen/zamanı, yaş-cinsiyet, vital, GKS, EKG kontrol listesi; nitrat-hipotansiyon gibi klinik tuzaklar için kırmızı eğitim uyarısı.
 - KKM paneli GKS/EKG isteme, hastane atama, ilaç/kontrendikasyon uyarısı, kayda düşen yanıt ve otomatik saha yanıt simülasyonu.
