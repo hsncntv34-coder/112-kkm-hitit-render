@@ -3,6 +3,7 @@ import { Activity, Ambulance, AudioLines, BellRing, Check, ChevronDown, Clipboar
 import { toast } from "sonner";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Room, RoomEvent, Track, createLocalAudioTrack, type LocalAudioTrack } from "livekit-client";
+import { collectSpeechResult, type SpeechResultsEventLike } from "@/lib/speech-recognition";
 
 type Case = { id: string; title: string; badge: string; transcript: string };
 type Log = { id: number; time: string; sender: string; text: string; kind?: string };
@@ -42,6 +43,7 @@ export default function Home() {
   const [muted, setMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [browserSpeechSupported, setBrowserSpeechSupported] = useState(false);
   const [manual, setManual] = useState("");
   const [hospital, setHospital] = useState("");
   const [kkmAction, setKkmAction] = useState("GKS Bilgisini Sor");
@@ -69,6 +71,10 @@ export default function Home() {
   const liveSpeakingRef = useRef(false);
   const [identity] = useState(() => `Misafir-${Math.random().toString(36).slice(2, 7)}`);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const speechRecognitionRef = useRef<any>(null);
+  const speechTranscriptRef = useRef("");
+  const speechErrorRef = useRef("");
+  const speechRecognitionStoppingRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const incomingSyncRef = useRef(false);
   const ageOk = /\b\d{1,3}\s*(yaş|yas)\b/i.test(transcript) && /(erkek|kadın|kadin)/i.test(transcript);
@@ -80,6 +86,7 @@ export default function Home() {
   const score = useMemo(() => Math.max(0, Math.min(100, 25 * checks.filter(Boolean).length + (logs.length > 1 ? 5 : 0))), [ageOk, vitalsOk, gksOk, ecgOk, logs.length]);
 
   useEffect(() => { const t = window.setInterval(() => { if (running) setSeconds(s => s + 1); }, 1000); return () => clearInterval(t); }, [running]);
+  useEffect(() => { const w = window as any; setBrowserSpeechSupported(!!(w.SpeechRecognition || w.webkitSpeechRecognition)); }, []);
   useEffect(() => { snapshotRef.current = { cases, activeCase, team, transcript, logs, logo, contentVersion, running, seconds }; }, [cases, activeCase, team, transcript, logs, logo, contentVersion, running, seconds]);
   useEffect(() => {
     if (incomingSyncRef.current) { incomingSyncRef.current = false; return; }
@@ -160,7 +167,7 @@ export default function Home() {
       }
     };
     void setup();
-    return () => { disposed = true; if (leaseTimerRef.current) clearInterval(leaseTimerRef.current); void releaseLease();
+    return () => { disposed = true; if (leaseTimerRef.current) clearInterval(leaseTimerRef.current); speechRecognitionStoppingRef.current = true; try { speechRecognitionRef.current?.abort(); } catch { /* recognition may already be stopped */ } speechRecognitionRef.current = null; void releaseLease();
       const track = liveTrackRef.current; if (track) { void room?.localParticipant.unpublishTrack(track); track.stop(); liveTrackRef.current = null; } if (room) void room.disconnect(); if (channel) void channel.unsubscribe(); };
   }, []);
   async function releaseLease() {
@@ -190,12 +197,38 @@ export default function Home() {
   function addLog(sender: string, text: string, kind?: string) { const entry = { id: uid(), time: timeNow(seconds), sender, text, kind }; contentVersionRef.current = entry.id; setContentVersion(entry.id); setLogs(prev => [entry, ...prev].slice(0, 100)); return entry; }
   function submitAnnouncement(text = manual, sender = "Saha Ekibi") { const value = text.trim(); if (!value) { toast.error("Önce anons metni girin."); return; } beep(); setTranscript(value); addLog(sender, value); setManual(""); setWarning(/nitrat/i.test(value) && /(90\/60|80\/50|hipotans)/i.test(value) ? "Hipotansif hastada dilaltı nitrat uygulaması kontrendikedir. Eğitim simülasyonu uyarısı." : ""); }
   async function startPTT() {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { toast.error("Bu tarayıcı ses kaydını desteklemiyor. Lütfen Chrome'un güncel sürümünü kullanın."); return; }
+    const w = window as any;
+    const SpeechRecognition = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!navigator.mediaDevices?.getUserMedia || (!SpeechRecognition && typeof MediaRecorder === "undefined")) { toast.error("Bu tarayıcı mikrofon kaydını desteklemiyor. Lütfen güncel Safari veya Chrome kullanın."); return; }
     try {
       await claimFloor();
       const liveTrack = await createLocalAudioTrack(); liveTrackRef.current = liveTrack;
       await livekitRef.current?.localParticipant.publishTrack(liveTrack);
       liveSpeakingRef.current = true;
+      if (SpeechRecognition) {
+        try {
+          const recognition = new SpeechRecognition();
+          speechTranscriptRef.current = ""; speechErrorRef.current = ""; speechRecognitionStoppingRef.current = false;
+          recognition.lang = "tr-TR"; recognition.continuous = true; recognition.interimResults = true; recognition.maxAlternatives = 1;
+          recognition.onresult = (event: SpeechResultsEventLike) => {
+            const collected = collectSpeechResult(event, speechTranscriptRef.current);
+            speechTranscriptRef.current = collected.finalTranscript;
+            setManual(collected.displayText);
+          };
+          recognition.onerror = (event: any) => { speechErrorRef.current = String(event.error || "tanıma hatası"); };
+          recognition.onend = () => {
+            if (speechRecognitionStoppingRef.current || speechRecognitionRef.current !== recognition || !liveSpeakingRef.current || (speechErrorRef.current && speechErrorRef.current !== "no-speech")) return;
+            window.setTimeout(() => { if (!speechRecognitionStoppingRef.current && speechRecognitionRef.current === recognition && liveSpeakingRef.current) { try { recognition.start(); } catch { speechErrorRef.current = "oturum yeniden başlatılamadı"; } } }, 250);
+          };
+          speechRecognitionRef.current = recognition;
+          setManual("");
+          recognition.start();
+          setSpeaking(true); beep(); return;
+        } catch {
+          try { speechRecognitionRef.current?.abort(); } catch { /* start did not complete */ }
+          speechRecognitionRef.current = null;
+        }
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
       const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
@@ -226,7 +259,28 @@ export default function Home() {
       setSpeaking(false);
     }
   }
-  async function stopPTT() { if (!speaking && !liveSpeakingRef.current) return; setSpeaking(false); if (recorderRef.current?.state === "recording") recorderRef.current.stop(); await releaseLease(); }
+  async function stopPTT() {
+    if (!speaking && !liveSpeakingRef.current) return;
+    setSpeaking(false);
+    const recognition = speechRecognitionRef.current;
+    if (recognition) {
+      speechRecognitionStoppingRef.current = true; setTranscribing(true);
+      const result = await new Promise<string>(resolve => {
+        let finished = false;
+        let timeout = 0;
+        const finish = () => { if (finished) return; finished = true; window.clearTimeout(timeout); resolve(speechTranscriptRef.current.trim()); };
+        recognition.onend = finish;
+        timeout = window.setTimeout(finish, 2000);
+        try { recognition.stop(); } catch { finish(); }
+      });
+      speechRecognitionRef.current = null; speechRecognitionStoppingRef.current = false;
+      if (result) submitAnnouncement(result);
+      else toast.error(speechErrorRef.current ? `Tarayıcı konuşma tanıma hatası: ${speechErrorRef.current}. İnterneti/mikrofon iznini kontrol edin veya manuel yazın.` : "Konuşma algılanmadı. Biraz daha net konuşup tekrar deneyin veya anonsu elle yazın.");
+      setTranscribing(false);
+    }
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    await releaseLease();
+  }
   function togglePTT() { if (speaking) stopPTT(); else startPTT(); }
   function addSnippet(text: string) { setManual(prev => prev ? `${prev}, ${text}` : text); }
   function requestInfo(type: "gks" | "ecg") { const msg = type === "gks" ? "GKS skorunu ve bileşenlerini bildirir misiniz?" : "12 derivasyonlu EKG ritmini ve ST bulgularını iletir misiniz?"; setKkmAction(type === "gks" ? "GKS Bilgisini Sor" : "EKG Ritmini İste"); addLog("112 KKM", msg, "request"); beep(); window.setTimeout(() => { const reply = type === "gks" ? "GKS 15, bilinci açık, koopere ve oryante." : "EKG: sinüs ritmi, ST elevasyonu mevcut."; setTranscript((prev: string) => `${prev} ${reply}`); addLog("Saha Ekibi • Otomatik yanıt", reply, "reply"); }, 1100); }
@@ -253,7 +307,7 @@ export default function Home() {
     <section className="radio-status" aria-live="polite"><div><Radio size={16}/><b>Ortak 112 Telsiz</b><span className={radioStatus === "Bağlı" ? "radio-online" : ""}>{radioStatus}</span><span>{onlineCount} katılımcı çevrimiçi</span>{speakers.length > 0 && <span>Konuşan: {speakers.join(", ")}</span>}</div><button onClick={enableListening} disabled={listenReady}>{listenReady ? "Ses etkin" : "Telsiz sesini etkinleştir / dinle"}</button>{radioError && <small role="status">{radioError} — Metin simülasyonu kullanılabilir.</small>}</section>
     <main className="workspace">
       <section className="panel field-panel"><div className="panel-head"><span className="eyebrow">1. İSTASYON • AMBULANS EKİBİ</span><button className="sound-toggle" onClick={() => setMuted(v => !v)}>{muted ? <VolumeX size={15}/> : <Volume2 size={15}/>} {muted ? "Ses Kapalı" : "Ses Açık"}</button></div>
-        <div className="radio-person"><div className={`avatar ${speaking ? "speaking" : ""}`}><Ambulance size={39}/><span>112</span></div><h2>Saha Ekibi Telsiz Anonsu</h2><p>Başlatmak için dokunun; kaydı bitirmek için tekrar dokunun veya anonsu elle girin</p></div>
+        <div className="radio-person"><div className={`avatar ${speaking ? "speaking" : ""}`}><Ambulance size={39}/><span>112</span></div><h2>Saha Ekibi Telsiz Anonsu</h2><p>Başlatmak için dokunun; kaydı bitirmek için tekrar dokunun veya anonsu elle girin</p><small>{browserSpeechSupported ? "Konuşma yazıya çevrildiğinde tarayıcı tanıma servisi kullanılır; destek cihaz ve tarayıcıya göre değişir, ses web hizmetine gönderilebilir." : "Bu tarayıcıda Web Speech API yok; sunucu transkripsiyon servisi denenir, ancak bu önizlemede servis ayarlı değilse metni elle girin."}</small></div>
         <div className="radio-console"><div className="frequency"><span>Telsiz Frekansı</span><span>{speaking ? "Yayın yapılıyor • Kanal 112-A" : transcribing ? "Anons yazıya çevriliyor…" : "Hazır • Kanal 112-A"}</span></div><div className={`waveform ${speaking ? "active" : ""}`}>{Array.from({length:36},(_,i)=><i key={i} style={{height:`${10+Math.abs(Math.sin(i*.73))*27}px`}}/>)}</div><button className={`ptt ${speaking ? "ptt-active" : ""}`} onClick={togglePTT} disabled={transcribing}><Mic size={17}/>{transcribing ? "Anons yazıya çevriliyor…" : speaking ? "Konuşmayı Durdur" : "Konuşmayı Başlat"}</button><div className="manual-box"><label htmlFor="manual">Manuel Anons Yaz / Düzenle:</label><div className="manual-entry"><input id="manual" value={manual} onChange={e=>setManual(e.target.value)} onKeyDown={e=>e.key==="Enter"&&submitAnnouncement()} placeholder="Örn: 58 yaş erkek, göğüs ağrısı, TA 90/60…"/><button onClick={()=>submitAnnouncement()}><Send size={14}/> İlet</button></div><div className="snippets"><button onClick={()=>addSnippet("GKS 15, bilinci açık")}>+ GKS 15 Ekle</button><button onClick={()=>addSnippet("EKG ritmi sinüs taşikardisi / ST elevasyonu mevcut")}>+ EKG Ritmi Ekle</button><button className="danger-chip" onClick={()=>addSnippet("Dilaltı nitrat uygulandı")}>+ Nitrat Uygula (Test)</button></div></div></div>
       </section>
       <section className="panel nlp-panel"><div className="section-title"><h2>Canlı Ses Çözümleme (NLP)</h2><span className="auto-pill"><span/> Otomatik Analiz</span></div><div className="transcript"><p>“{transcript}”</p><div><span>Gönderen: Saha Ekibi</span><time>{logs[0]?.time || "00:00"}</time></div></div><div className="status-list">{statusRow("Yaş ve Cinsiyet", ageOk)}{statusRow("Vital Bulgular", vitalsOk)}{statusRow("GKS Skoru", gksOk)}{statusRow("EKG Ritmi", ecgOk)}</div>{warning && <div className="clinical-warning"><ShieldAlert size={20}/><div><b>Kritik Klinik Uyarı!</b><p>{warning}</p></div></div>}</section>
