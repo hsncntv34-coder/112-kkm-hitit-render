@@ -215,14 +215,19 @@ export default function Home() {
             speechTranscriptRef.current = collected.finalTranscript;
             setManual(collected.displayText);
           };
-          recognition.onerror = (event: any) => { speechErrorRef.current = String(event.error || "tanıma hatası"); };
+          recognition.onerror = (event: any) => {
+            const error = String(event.error || "tanıma hatası");
+            if (error === "aborted" && speechRecognitionStoppingRef.current) return;
+            speechErrorRef.current = error;
+          };
           recognition.onend = () => {
             if (speechRecognitionStoppingRef.current || speechRecognitionRef.current !== recognition || !liveSpeakingRef.current || (speechErrorRef.current && speechErrorRef.current !== "no-speech")) return;
             window.setTimeout(() => { if (!speechRecognitionStoppingRef.current && speechRecognitionRef.current === recognition && liveSpeakingRef.current) { try { recognition.start(); } catch { speechErrorRef.current = "oturum yeniden başlatılamadı"; } } }, 250);
           };
           speechRecognitionRef.current = recognition;
           setManual("");
-          recognition.start();
+          try { recognition.start(liveTrack.mediaStreamTrack); }
+          catch { recognition.start(); }
           setSpeaking(true); beep(); return;
         } catch {
           try { speechRecognitionRef.current?.abort(); } catch { /* start did not complete */ }
@@ -275,7 +280,7 @@ export default function Home() {
       });
       speechRecognitionRef.current = null; speechRecognitionStoppingRef.current = false;
       if (result) submitAnnouncement(result);
-      else toast.error(speechErrorRef.current ? `Tarayıcı konuşma tanıma hatası: ${speechErrorRef.current}. İnterneti/mikrofon iznini kontrol edin veya manuel yazın.` : "Konuşma algılanmadı. Biraz daha net konuşup tekrar deneyin veya anonsu elle yazın.");
+      else toast.error(speechErrorRef.current === "aborted" ? "Tarayıcı konuşma tanımayı kesti. Mikrofonu başka bir uygulama kullanıyor olabilir; tekrar deneyin veya anonsu elle yazın." : speechErrorRef.current ? `Tarayıcı konuşma tanıma hatası: ${speechErrorRef.current}. İnterneti/mikrofon iznini kontrol edin veya manuel yazın.` : "Konuşma algılanmadı. Biraz daha net konuşup tekrar deneyin veya anonsu elle yazın.");
       setTranscribing(false);
     }
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
