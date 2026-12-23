@@ -3,7 +3,7 @@ import { Activity, Ambulance, AudioLines, BellRing, Check, ChevronDown, Clipboar
 import { toast } from "sonner";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Room, RoomEvent, Track, createLocalAudioTrack, type LocalAudioTrack } from "livekit-client";
-import { collectSpeechResult, isAndroidChrome, type SpeechResultsEventLike } from "@/lib/speech-recognition";
+import { appendAnnouncementTranscript, collectSpeechResult, hasAgeAndSex, isAndroidChrome, type SpeechResultsEventLike } from "@/lib/speech-recognition";
 
 type Case = { id: string; title: string; badge: string; transcript: string };
 type Log = { id: number; time: string; sender: string; text: string; kind?: string };
@@ -78,7 +78,7 @@ export default function Home() {
   const speechRecognitionStoppingRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const incomingSyncRef = useRef(false);
-  const ageOk = /\b\d{1,3}\s*(yaş|yas)\b/i.test(transcript) && /(erkek|kadın|kadin)/i.test(transcript);
+  const ageOk = hasAgeAndSex(transcript);
   const vitalsOk = /(TA|tansiyon|nabız|saturasyon|spo2|solunum)/i.test(transcript) && /\d{2,3}/.test(transcript);
   const gksOk = /GKS\s*[:=]?\s*\d{1,2}/i.test(transcript);
   const ecgOk = /(EKG|ritmi|sinüs|sinus|ST elevasyonu|fibrilasyon)/i.test(transcript);
@@ -196,7 +196,7 @@ export default function Home() {
 
   function beep() { if (muted) return; try { const ctx = new AudioContext(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.type = "sine"; osc.frequency.value = 880; gain.gain.value = 0.08; osc.connect(gain); gain.connect(ctx.destination); osc.start(); window.setTimeout(() => { osc.stop(); void ctx.close(); }, 140); } catch { /* browser audio unavailable */ } }
   function addLog(sender: string, text: string, kind?: string) { const entry = { id: uid(), time: timeNow(seconds), sender, text, kind }; contentVersionRef.current = entry.id; setContentVersion(entry.id); setLogs(prev => [entry, ...prev].slice(0, 100)); return entry; }
-  function submitAnnouncement(text = manual, sender = "Saha Ekibi") { const value = text.trim(); if (!value) { toast.error("Önce anons metni girin."); return; } beep(); setTranscript(value); addLog(sender, value); setManual(""); setWarning(/nitrat/i.test(value) && /(90\/60|80\/50|hipotans)/i.test(value) ? "Hipotansif hastada dilaltı nitrat uygulaması kontrendikedir. Eğitim simülasyonu uyarısı." : ""); }
+  function submitAnnouncement(text = manual, sender = "Saha Ekibi") { const value = text.trim(); if (!value) { toast.error("Önce anons metni girin."); return; } beep(); setTranscript((previous: string) => appendAnnouncementTranscript(previous, value)); addLog(sender, value); setManual(""); setWarning(/nitrat/i.test(value) && /(90\/60|80\/50|hipotans)/i.test(value) ? "Hipotansif hastada dilaltı nitrat uygulaması kontrendikedir. Eğitim simülasyonu uyarısı." : ""); }
   async function startPTT() {
     const w = window as any;
     const SpeechRecognition = w.SpeechRecognition || w.webkitSpeechRecognition;
