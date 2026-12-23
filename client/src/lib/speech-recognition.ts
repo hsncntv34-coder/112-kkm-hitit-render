@@ -13,6 +13,10 @@ export interface CollectedSpeechResult {
   displayText: string;
 }
 
+export function isAndroidChrome(userAgent: string): boolean {
+  return /Android/i.test(userAgent) && /Chrome\/\d+/i.test(userAgent) && !/(EdgA|OPR|SamsungBrowser)\//i.test(userAgent);
+}
+
 export function collectSpeechResult(
   event: SpeechResultsEventLike,
   previousFinal: string,

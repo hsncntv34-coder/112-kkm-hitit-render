@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectSpeechResult, type SpeechResultsEventLike } from "./speech-recognition";
+import { collectSpeechResult, isAndroidChrome, type SpeechResultsEventLike } from "./speech-recognition";
 
 function speechEvent(results: Array<{ phrase: string; final: boolean }>, resultIndex = 0): SpeechResultsEventLike {
   return {
@@ -44,5 +44,16 @@ describe("collectSpeechResult", () => {
     );
 
     expect(result).toEqual({ finalTranscript: "GKS 15", displayText: "GKS 15" });
+  });
+});
+
+describe("isAndroidChrome", () => {
+  it("detects Android Chrome but excludes Chromium-based browser forks", () => {
+    expect(isAndroidChrome("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")).toBe(true);
+    expect(isAndroidChrome("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 EdgA/131.0.0.0 Mobile Safari/537.36")).toBe(false);
+  });
+
+  it("does not classify desktop Chrome as Android Chrome", () => {
+    expect(isAndroidChrome("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")).toBe(false);
   });
 });

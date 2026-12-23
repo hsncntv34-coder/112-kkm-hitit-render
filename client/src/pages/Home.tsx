@@ -3,7 +3,7 @@ import { Activity, Ambulance, AudioLines, BellRing, Check, ChevronDown, Clipboar
 import { toast } from "sonner";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Room, RoomEvent, Track, createLocalAudioTrack, type LocalAudioTrack } from "livekit-client";
-import { collectSpeechResult, type SpeechResultsEventLike } from "@/lib/speech-recognition";
+import { collectSpeechResult, isAndroidChrome, type SpeechResultsEventLike } from "@/lib/speech-recognition";
 
 type Case = { id: string; title: string; badge: string; transcript: string };
 type Log = { id: number; time: string; sender: string; text: string; kind?: string };
@@ -31,6 +31,7 @@ function mergeLogs(current: Log[], incoming: Log[]) {
 
 export default function Home() {
   const saved = useMemo(loadState, []);
+  const androidChromeNoSpeech = typeof navigator !== "undefined" && isAndroidChrome(navigator.userAgent);
   const [cases, setCases] = useState<Case[]>(saved.cases || seedCases);
   const [activeCase, setActiveCase] = useState<Case>(saved.activeCase || seedCases[0]);
   const [team, setTeam] = useState<TeamMember[]>(saved.team || defaultTeam);
@@ -205,6 +206,9 @@ export default function Home() {
       const liveTrack = await createLocalAudioTrack(); liveTrackRef.current = liveTrack;
       await livekitRef.current?.localParticipant.publishTrack(liveTrack);
       liveSpeakingRef.current = true;
+      if (androidChromeNoSpeech) {
+        setManual(""); setSpeaking(true); beep(); return;
+      }
       if (SpeechRecognition) {
         try {
           const recognition = new SpeechRecognition();
@@ -267,7 +271,8 @@ export default function Home() {
   async function stopPTT() {
     if (!speaking && !liveSpeakingRef.current) return;
     setSpeaking(false);
-    const recognition = speechRecognitionRef.current;
+      const recognition = speechRecognitionRef.current;
+    if (androidChromeNoSpeech && !recognition && !recorderRef.current) toast.info("Canlı ses gönderildi. Yazılı anonsu alttaki alana girip İlet'e basın; diğer katılımcılarda da görünür.");
     if (recognition) {
       speechRecognitionStoppingRef.current = true; setTranscribing(true);
       const result = await new Promise<string>(resolve => {
@@ -312,7 +317,7 @@ export default function Home() {
     <section className="radio-status" aria-live="polite"><div><Radio size={16}/><b>Ortak 112 Telsiz</b><span className={radioStatus === "Bağlı" ? "radio-online" : ""}>{radioStatus}</span><span>{onlineCount} katılımcı çevrimiçi</span>{speakers.length > 0 && <span>Konuşan: {speakers.join(", ")}</span>}</div><button onClick={enableListening} disabled={listenReady}>{listenReady ? "Ses etkin" : "Telsiz sesini etkinleştir / dinle"}</button>{radioError && <small role="status">{radioError} — Metin simülasyonu kullanılabilir.</small>}</section>
     <main className="workspace">
       <section className="panel field-panel"><div className="panel-head"><span className="eyebrow">1. İSTASYON • AMBULANS EKİBİ</span><button className="sound-toggle" onClick={() => setMuted(v => !v)}>{muted ? <VolumeX size={15}/> : <Volume2 size={15}/>} {muted ? "Ses Kapalı" : "Ses Açık"}</button></div>
-        <div className="radio-person"><div className={`avatar ${speaking ? "speaking" : ""}`}><Ambulance size={39}/><span>112</span></div><h2>Saha Ekibi Telsiz Anonsu</h2><p>Başlatmak için dokunun; kaydı bitirmek için tekrar dokunun veya anonsu elle girin</p><small>{browserSpeechSupported ? "Konuşma yazıya çevrildiğinde tarayıcı tanıma servisi kullanılır; destek cihaz ve tarayıcıya göre değişir, ses web hizmetine gönderilebilir." : "Bu tarayıcıda Web Speech API yok; sunucu transkripsiyon servisi denenir, ancak bu önizlemede servis ayarlı değilse metni elle girin."}</small></div>
+        <div className="radio-person"><div className={`avatar ${speaking ? "speaking" : ""}`}><Ambulance size={39}/><span>112</span></div><h2>Saha Ekibi Telsiz Anonsu</h2><p>Başlatmak için dokunun; kaydı bitirmek için tekrar dokunun veya anonsu elle girin</p><small>{androidChromeNoSpeech ? "Android Chrome'da canlı PTT açık kalır; mikrofon çakışmasını önlemek için konuşma metne çevrilmez. Manuel anonsları İlet ile tüm katılımcılara gönderin." : browserSpeechSupported ? "Konuşma yazıya çevrildiğinde tarayıcı tanıma servisi kullanılır; destek cihaz ve tarayıcıya göre değişir, ses web hizmetine gönderilebilir." : "Bu tarayıcıda Web Speech API yok; sunucu transkripsiyon servisi denenir, ancak bu önizlemede servis ayarlı değilse metni elle girin."}</small></div>
         <div className="radio-console"><div className="frequency"><span>Telsiz Frekansı</span><span>{speaking ? "Yayın yapılıyor • Kanal 112-A" : transcribing ? "Anons yazıya çevriliyor…" : "Hazır • Kanal 112-A"}</span></div><div className={`waveform ${speaking ? "active" : ""}`}>{Array.from({length:36},(_,i)=><i key={i} style={{height:`${10+Math.abs(Math.sin(i*.73))*27}px`}}/>)}</div><button className={`ptt ${speaking ? "ptt-active" : ""}`} onClick={togglePTT} disabled={transcribing}><Mic size={17}/>{transcribing ? "Anons yazıya çevriliyor…" : speaking ? "Konuşmayı Durdur" : "Konuşmayı Başlat"}</button><div className="manual-box"><label htmlFor="manual">Manuel Anons Yaz / Düzenle:</label><div className="manual-entry"><input id="manual" value={manual} onChange={e=>setManual(e.target.value)} onKeyDown={e=>e.key==="Enter"&&submitAnnouncement()} placeholder="Örn: 58 yaş erkek, göğüs ağrısı, TA 90/60…"/><button onClick={()=>submitAnnouncement()}><Send size={14}/> İlet</button></div><div className="snippets"><button onClick={()=>addSnippet("GKS 15, bilinci açık")}>+ GKS 15 Ekle</button><button onClick={()=>addSnippet("EKG ritmi sinüs taşikardisi / ST elevasyonu mevcut")}>+ EKG Ritmi Ekle</button><button className="danger-chip" onClick={()=>addSnippet("Dilaltı nitrat uygulandı")}>+ Nitrat Uygula (Test)</button></div></div></div>
       </section>
       <section className="panel nlp-panel"><div className="section-title"><h2>Canlı Ses Çözümleme (NLP)</h2><span className="auto-pill"><span/> Otomatik Analiz</span></div><div className="transcript"><p>“{transcript}”</p><div><span>Gönderen: Saha Ekibi</span><time>{logs[0]?.time || "00:00"}</time></div></div><div className="status-list">{statusRow("Yaş ve Cinsiyet", ageOk)}{statusRow("Vital Bulgular", vitalsOk)}{statusRow("GKS Skoru", gksOk)}{statusRow("EKG Ritmi", ecgOk)}</div>{warning && <div className="clinical-warning"><ShieldAlert size={20}/><div><b>Kritik Klinik Uyarı!</b><p>{warning}</p></div></div>}</section>
