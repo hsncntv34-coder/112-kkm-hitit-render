@@ -21,6 +21,12 @@ function loadState() { try { return JSON.parse(localStorage.getItem(STORAGE) || 
 function mmss(seconds: number) { return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; }
 function timeNow(seconds: number) { return mmss(seconds); }
 function uid() { return Date.now() + Math.floor(Math.random() * 1000); }
+function latestLogVersion(logs: Log[] = []) { return logs.reduce((latest, entry) => Math.max(latest, Number(entry.id) || 0), 0); }
+function mergeLogs(current: Log[], incoming: Log[]) {
+  const entries = new Map<number, Log>();
+  for (const entry of [...current, ...incoming]) entries.set(Number(entry.id), entry);
+  return [...entries.values()].sort((a, b) => b.id - a.id).slice(0, 100);
+}
 
 export default function Home() {
   const saved = useMemo(loadState, []);
@@ -30,6 +36,7 @@ export default function Home() {
   const [teamDraft, setTeamDraft] = useState<TeamMember[]>(saved.team || defaultTeam);
   const [transcript, setTranscript] = useState(saved.transcript || seedCases[0].transcript);
   const [logs, setLogs] = useState<Log[]>(saved.logs || [{ id: 1, time: "00:25", sender: "Saha Ekibi", text: seedCases[0].transcript }]);
+  const [contentVersion, setContentVersion] = useState<number>(Math.max(Number(saved.contentVersion) || 0, latestLogVersion(saved.logs || [])));
   const [seconds, setSeconds] = useState(0);
   const [running, setRunning] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -58,6 +65,7 @@ export default function Home() {
   const leaseRef = useRef(false);
   const floorTokenRef = useRef("");
   const snapshotRef = useRef<any>({});
+  const contentVersionRef = useRef(contentVersion);
   const liveSpeakingRef = useRef(false);
   const [identity] = useState(() => `Misafir-${Math.random().toString(36).slice(2, 7)}`);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -72,18 +80,23 @@ export default function Home() {
   const score = useMemo(() => Math.max(0, Math.min(100, 25 * checks.filter(Boolean).length + (logs.length > 1 ? 5 : 0))), [ageOk, vitalsOk, gksOk, ecgOk, logs.length]);
 
   useEffect(() => { const t = window.setInterval(() => { if (running) setSeconds(s => s + 1); }, 1000); return () => clearInterval(t); }, [running]);
-  useEffect(() => { snapshotRef.current = { cases, activeCase, team, transcript, logs, logo, running, seconds }; }, [cases, activeCase, team, transcript, logs, logo, running, seconds]);
+  useEffect(() => { snapshotRef.current = { cases, activeCase, team, transcript, logs, logo, contentVersion, running, seconds }; }, [cases, activeCase, team, transcript, logs, logo, contentVersion, running, seconds]);
   useEffect(() => {
     if (incomingSyncRef.current) { incomingSyncRef.current = false; return; }
-    const payload = { cases, activeCase, team, transcript, logs, logo };
+    const payload = { cases, activeCase, team, transcript, logs, logo, contentVersion };
     try { localStorage.setItem(STORAGE, JSON.stringify(payload)); } catch { toast.error("Yerel kayıt alanı dolu; logo boyutunu küçültmeyi deneyin."); }
     channelRef.current?.postMessage(payload);
-    if (!applyingRemoteRef.current) realtimeRef.current?.send({ type: "broadcast", event: "sync", payload: { type: "state", origin: originRef.current, state: payload, running, seconds } });
-  }, [cases, activeCase, team, transcript, logs, logo, running, seconds]);
+    if (!applyingRemoteRef.current) realtimeRef.current?.send({ type: "broadcast", event: "sync", payload: { type: "state", origin: originRef.current, state: payload } });
+  }, [cases, activeCase, team, transcript, logs, logo, contentVersion]);
+  useEffect(() => {
+    const payload = { type: "timer", origin: originRef.current, running, seconds };
+    channelRef.current?.postMessage(payload);
+    if (!applyingRemoteRef.current) realtimeRef.current?.send({ type: "broadcast", event: "sync", payload });
+  }, [running, seconds]);
   useEffect(() => {
     if ("BroadcastChannel" in window) {
       const ch = new BroadcastChannel("112kkm-room"); channelRef.current = ch;
-      ch.onmessage = (e) => { const d = e.data; if (d?.transcript) { incomingSyncRef.current = true; setTranscript(d.transcript); setLogs(d.logs || []); setActiveCase(d.activeCase || seedCases[0]); } };
+      ch.onmessage = (e) => { const d = e.data; if (d?.type === "timer") { if (typeof d.running === "boolean") setRunning(d.running); if (typeof d.seconds === "number") setSeconds(d.seconds); return; } if (d?.transcript) { incomingSyncRef.current = true; const incomingVersion = Number(d.contentVersion) || latestLogVersion(d.logs || []); if (incomingVersion > contentVersionRef.current || (incomingVersion === 0 && contentVersionRef.current === 0)) { contentVersionRef.current = incomingVersion; setContentVersion(incomingVersion); setTranscript(d.transcript); setActiveCase(d.activeCase || seedCases[0]); } setLogs(prev => mergeLogs(prev, d.logs || [])); } };
       return () => ch.close();
     }
   }, []);
@@ -102,7 +115,13 @@ export default function Home() {
     const applyState = (state: any) => {
       applyingRemoteRef.current = true; incomingSyncRef.current = true;
       if (state.cases) setCases(state.cases); if (state.activeCase) setActiveCase(state.activeCase); if (state.team) setTeam(state.team);
-      if (typeof state.transcript === "string") setTranscript(state.transcript); if (state.logs) setLogs(state.logs); if (state.logo) setLogo(state.logo);
+      const incomingLogs = Array.isArray(state.logs) ? state.logs : [];
+      const incomingVersion = Number(state.contentVersion) || latestLogVersion(incomingLogs);
+      if (incomingVersion > contentVersionRef.current || (incomingVersion === 0 && contentVersionRef.current === 0)) {
+        contentVersionRef.current = incomingVersion; setContentVersion(incomingVersion);
+        if (typeof state.transcript === "string") setTranscript(state.transcript);
+      }
+      if (incomingLogs.length) setLogs(prev => mergeLogs(prev, incomingLogs)); if (state.logo) setLogo(state.logo);
       if (typeof state.running === "boolean") setRunning(state.running); if (typeof state.seconds === "number") setSeconds(state.seconds);
       window.setTimeout(() => { applyingRemoteRef.current = false; incomingSyncRef.current = false; }, 0);
     };
@@ -117,6 +136,7 @@ export default function Home() {
         channel = supabase.channel("112-open-radio", { config: { broadcast: { self: false } } }); realtimeRef.current = channel;
         channel.on("broadcast", { event: "sync" }, ({ payload }: any) => {
           if (!payload || payload.origin === originRef.current) return;
+          if (payload.type === "timer") { if (typeof payload.running === "boolean") setRunning(payload.running); if (typeof payload.seconds === "number") setSeconds(payload.seconds); return; }
           if (payload.type === "state") applyState(payload.state || {});
           if (payload.type === "snapshot-request") channel?.send({ type: "broadcast", event: "sync", payload: { type: "snapshot", origin: originRef.current, target: payload.origin, state: snapshotRef.current } });
           if (payload.type === "snapshot" && payload.target === originRef.current) applyState(payload.state || {});
@@ -167,7 +187,7 @@ export default function Home() {
   useEffect(() => { setWarning(danger ? "Hipotansif hastada dilaltı nitrat uygulaması kontrendikedir. Bu uyarı eğitim simülasyonu içindir." : ""); }, [danger]);
 
   function beep() { if (muted) return; try { const ctx = new AudioContext(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.type = "sine"; osc.frequency.value = 880; gain.gain.value = 0.08; osc.connect(gain); gain.connect(ctx.destination); osc.start(); window.setTimeout(() => { osc.stop(); void ctx.close(); }, 140); } catch { /* browser audio unavailable */ } }
-  function addLog(sender: string, text: string, kind?: string) { const entry = { id: uid(), time: timeNow(seconds), sender, text, kind }; setLogs(prev => [entry, ...prev].slice(0, 100)); return entry; }
+  function addLog(sender: string, text: string, kind?: string) { const entry = { id: uid(), time: timeNow(seconds), sender, text, kind }; contentVersionRef.current = entry.id; setContentVersion(entry.id); setLogs(prev => [entry, ...prev].slice(0, 100)); return entry; }
   function submitAnnouncement(text = manual, sender = "Saha Ekibi") { const value = text.trim(); if (!value) { toast.error("Önce anons metni girin."); return; } beep(); setTranscript(value); addLog(sender, value); setManual(""); setWarning(/nitrat/i.test(value) && /(90\/60|80\/50|hipotans)/i.test(value) ? "Hipotansif hastada dilaltı nitrat uygulaması kontrendikedir. Eğitim simülasyonu uyarısı." : ""); }
   async function startPTT() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { toast.error("Bu tarayıcı ses kaydını desteklemiyor. Lütfen Chrome'un güncel sürümünü kullanın."); return; }
@@ -211,8 +231,8 @@ export default function Home() {
   function addSnippet(text: string) { setManual(prev => prev ? `${prev}, ${text}` : text); }
   function requestInfo(type: "gks" | "ecg") { const msg = type === "gks" ? "GKS skorunu ve bileşenlerini bildirir misiniz?" : "12 derivasyonlu EKG ritmini ve ST bulgularını iletir misiniz?"; setKkmAction(type === "gks" ? "GKS Bilgisini Sor" : "EKG Ritmini İste"); addLog("112 KKM", msg, "request"); beep(); window.setTimeout(() => { const reply = type === "gks" ? "GKS 15, bilinci açık, koopere ve oryante." : "EKG: sinüs ritmi, ST elevasyonu mevcut."; setTranscript((prev: string) => `${prev} ${reply}`); addLog("Saha Ekibi • Otomatik yanıt", reply, "reply"); }, 1100); }
   function sendKkm() { let msg = kkmAction; if (kkmAction.includes("Hedef Hastane")) { if (!hospital) { toast.error("Önce hedef hastane seçin."); return; } msg = `Hedef hastane: ${hospital}. Nakil koordinasyonu başlatıldı.`; } if (kkmAction.includes("İlaç")) msg = "KKM uyarısı: hipotansiyon durumunda nitrat uygulamayın; klinik bilgileri teyit edin. (Eğitim simülasyonu)"; addLog("112 KKM", msg); toast.success("Anons iletişim kaydına eklendi."); }
-  function setCase(c: Case) { setActiveCase(c); setTranscript(c.transcript); setLogs([{ id: uid(), time: timeNow(seconds), sender: "Saha Ekibi", text: c.transcript }]); setHospital(""); }
-  function reset() { setRunning(false); setSeconds(0); setTranscript(activeCase.transcript); setLogs([{ id: uid(), time: "00:00", sender: "Saha Ekibi", text: activeCase.transcript }]); setManual(""); setHospital(""); toast.success("Simülasyon sıfırlandı."); }
+  function setCase(c: Case) { const entry = { id: uid(), time: timeNow(seconds), sender: "Saha Ekibi", text: c.transcript }; contentVersionRef.current = entry.id; setContentVersion(entry.id); setActiveCase(c); setTranscript(c.transcript); setLogs([entry]); setHospital(""); }
+  function reset() { const entry = { id: uid(), time: "00:00", sender: "Saha Ekibi", text: activeCase.transcript }; contentVersionRef.current = entry.id; setContentVersion(entry.id); setRunning(false); setSeconds(0); setTranscript(activeCase.transcript); setLogs([entry]); setManual(""); setHospital(""); toast.success("Simülasyon sıfırlandı."); }
   async function share() { try { await navigator.clipboard.writeText(window.location.href); toast.success("Uygulama bağlantısı panoya kopyalandı."); } catch { toast.error("Pano erişimi yok. Bağlantıyı adres çubuğundan kopyalayın."); } }
   function uploadLogo(e: React.ChangeEvent<HTMLInputElement>) { const file = e.target.files?.[0]; if (!file) return; if (!file.type.startsWith("image/")) { toast.error("Lütfen bir görsel seçin."); return; } const reader = new FileReader(); reader.onload = () => setLogo(String(reader.result)); reader.readAsDataURL(file); }
   function scoreSimulation() { const missing = [!ageOk && "yaş/cinsiyet", !vitalsOk && "vital bulgular", !gksOk && "GKS", !ecgOk && "EKG"].filter(Boolean); toast(score >= 75 ? `Başarılı koordinasyon • ${score}/100` : `Eksik bilgi: ${missing.join(", ") || "anons süreci"} • ${score}/100`); }

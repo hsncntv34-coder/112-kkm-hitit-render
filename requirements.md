@@ -7,6 +7,6 @@
 - NLP paneli son anons/gönderen/zamanı, yaş-cinsiyet, vital, GKS, EKG kontrol listesi; nitrat-hipotansiyon gibi klinik tuzaklar için kırmızı eğitim uyarısı.
 - KKM paneli GKS/EKG isteme, hastane atama, ilaç/kontrendikasyon uyarısı, kayda düşen yanıt ve otomatik saha yanıt simülasyonu.
 - Alt bölüm kaydırılabilir iletişim günlüğü, 0-100 puan, süre yorumu ve eksik/hatalı anons geribildirimi.
-- Uygulamaya giren herkes giriş/oda kodu olmaksızın aynı açık kanala katılır. Anonslar ve uygulama durumu Supabase Realtime Broadcast ile eşitlenir; canlı ses LiveKit/WebRTC üzerinden iletilir. Sunucu 1 saatlik oda erişim tokenı üretir; bas-konuş için 15 saniyelik yenilenebilir konuşma sırası kilidi uygular.
+- Uygulamaya giren herkes giriş/oda kodu olmaksızın aynı açık kanala katılır. Anonslar ve uygulama durumu Supabase Realtime Broadcast ile eşitlenir; timer tick’leri içerik/log snapshot’larından ayrı yayınlanır ve eski snapshot yeni anonsları silemez. Canlı ses LiveKit/WebRTC üzerinden iletilir. Sunucu 1 saatlik oda erişim tokenı üretir; bas-konuş için 15 saniyelik yenilenebilir konuşma sırası kilidi uygular.
 - Ses yalnız canlı aktarılır; ayrıca bulut transkripsiyonu seçildiğinde kısa süreli kayıt transkripsiyon servisine gönderilir, kalıcı ses depolaması yapılmaz. Uygulama durumu cihazların yerel depolamasında da tutulabilir.
 - Klinik içerik yalnız eğitim içindir; gerçek vakalarda kullanılmamalı ve gerçek hasta bilgisi girilmemelidir.
